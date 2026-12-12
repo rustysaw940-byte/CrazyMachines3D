@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#111923">
+<title>Crazy Machines 3D — прототип</title>
+<style>
+:root{color-scheme:dark;--bg:#101821;--panel:#1b2835;--gold:#ffbf55;--cyan:#68d8e8}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#eef4f7;touch-action:none}
+#game{display:block;width:100vw;height:100dvh;background:radial-gradient(ellipse at 50% 30%,#344555 0,#17232e 52%,#0d141c 100%)}
+.hud{position:fixed;left:12px;right:12px;top:10px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;pointer-events:none}
+.panel{background:#101923d9;border:1px solid #ffffff20;border-radius:14px;padding:9px 12px;box-shadow:0 8px 25px #0005;backdrop-filter:blur(8px)}
+.brand{font-weight:800;letter-spacing:.04em;font-size:13px}.sub{font-size:11px;color:#aabac7;margin-top:2px}
+.status{font-size:12px;color:#d9e7ee;text-align:right}
+.controls{position:fixed;left:12px;right:12px;bottom:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+button{border:1px solid #ffffff24;background:linear-gradient(#344657,#1b2b39);color:#fff;border-radius:13px;padding:12px 17px;font-size:14px;font-weight:700;box-shadow:0 5px 16px #0005;min-width:88px}
+button.primary{background:linear-gradient(#ffd27b,#e78d2e);color:#2b1b0b;border-color:#ffe0a2}
+button:active{transform:translateY(1px);filter:brightness(1.15)}
+.hint{position:fixed;left:50%;transform:translateX(-50%);bottom:76px;width:max-content;max-width:calc(100vw - 28px);text-align:center;font-size:12px;color:#d3e1e9;background:#101923c9;border:1px solid #ffffff1b;border-radius:12px;padding:8px 12px;pointer-events:none}
+#toast{position:fixed;left:50%;top:75px;transform:translateX(-50%);background:#10202bdc;border:1px solid #68d8e8aa;border-radius:12px;padding:10px 15px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+@media(min-width:700px){.controls{bottom:22px}.hint{bottom:90px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="panel"><div class="brand">CRAZY MACHINES 3D</div><div class="sub">Прототип · Мастерская · Уровень 1</div></div>
+ <div class="panel status"><div id="state">Готов к запуску</div><div class="sub">Цель: нажать красную кнопку</div></div>
+</div>
+<div class="hint" id="hint">Конструктор: выбери деталь и добавь её на площадку</div>
+<div id="toast"></div>
+<div id="builder" style="position:fixed;left:10px;right:10px;top:82px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;z-index:5;pointer-events:auto">
+ <button id="edit" style="min-width:0;padding:9px 12px">🧰 КОНСТРУКТОР</button>
+ <button class="part" data-part="block" style="min-width:0;padding:9px 12px">▰ Блок</button>
+ <button class="part" data-part="ramp" style="min-width:0;padding:9px 12px">◢ Пандус</button>
+ <button class="part" data-part="gear" style="min-width:0;padding:9px 12px">⚙ Шестерня</button>
+ <button class="part" data-part="domino" style="min-width:0;padding:9px 12px">▮ Домино</button>
+ <button id="clearParts" style="min-width:0;padding:9px 12px">Очистить</button>
+</div>
+<div class="controls">
+ <button class="primary" id="start">▶ ПУСК</button>
+ <button id="reset">↺ ЗАНОВО</button>
+ <button id="view">⟳ ОБЗОР</button>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const stateEl=document.getElementById('state'),hint=document.getElementById('hint'),toast=document.getElementById('toast');
+let W=0,H=0,dpr=1,t=0,running=false,won=false,angle=0,last=0;
+let editMode=false, selectedPart='block', placedParts=[];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const world={ball:{x:-3.1,y:-.45,z:.42,vx:0,vy:0},domino:0,lever:0,gear:0,button:0,particles:[]};
+function reset(){t=0;running=false;won=false;world.ball={x:-3.1,y:-.45,z:.42,vx:0,vy:0};world.domino=0;world.lever=0;world.gear=0;world.button=0;world.particles=[];stateEl.textContent='Готов к запуску';hint.textContent='Конструктор: выбери деталь и добавь её на площадку';}
+function say(s){toast.textContent=s;toast.style.opacity=1;clearTimeout(say.timer);say.timer=setTimeout(()=>toast.style.opacity=0,1700)}
+document.getElementById('start').onclick=()=>{if(won)reset();running=!running;stateEl.textContent=running?'Механизм работает':'Пауза';hint.textContent=running?'Цепная реакция запущена':'Нажми «Пуск», чтобы продолжить';};
+document.getElementById('reset').onclick=reset;
+document.getElementById('view').onclick=()=>{angle=(angle+1)%4;say(['Обзор: спереди','Обзор: справа','Обзор: сзади','Обзор: слева'][angle]);};
+function project(x,y,z=0){
+ const a=angle*Math.PI/2,rx=x*Math.cos(a)-y*Math.sin(a),ry=x*Math.sin(a)+y*Math.cos(a);
+ const s=Math.min(W/9.6,H/7.8),cx=W/2,cy=H*.53;
+ return {x:cx+rx*s*.88+ry*s*.34,y:cy+ry*s*.24-z*s*.9};
+}
+function poly(points,fill,stroke='#0006',lw=1){ctx.beginPath();points.forEach((p,i)=>{const q=project(...p);i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y)});ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke()}}
+function line(a,b,color,width=2){const p=project(...a),q=project(...b);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='round';ctx.stroke()}
+function ellipse(x,y,z,rx,ry,fill,stroke='#0008'){const p=project(x,y,z);ctx.beginPath();ctx.ellipse(p.x,p.y,rx,ry,0,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke()}}
+function box(x,y,z,w,d,h,top,side='#45515b'){
+ poly([[x-w/2,y-d/2,z],[x+w/2,y-d/2,z],[x+w/2,y+d/2,z],[x-w/2,y+d/2,z]],top);
+ poly([[x-w/2,y+d/2,z],[x+w/2,y+d/2,z],[x+w/2,y+d/2,z+h],[x-w/2,y+d/2,z+h]],side);
+ poly([[x+w/2,y-d/2,z],[x+w/2,y+d/2,z],[x+w/2,y+d/2,z+h],[x+w/2,y-d/2,z+h]],'#29343e');
+ poly([[x-w/2,y-d/2,z+h],[x+w/2,y-d/2,z+h],[x+w/2,y+d/2,z+h],[x-w/2,y+d/2,z+h]],top,'#ffffff25');
+}
+function text3(txt,x,y,z,color='#fff',size=12){const p=project(x,y,z);ctx.font=`700 ${size}px system-ui`;ctx.textAlign='center';ctx.fillStyle='#0009';ctx.fillText(txt,p.x+1,p.y+2);ctx.fillStyle=color;ctx.fillText(txt,p.x,p.y)}
+function drawFloor(){
+ // Workshop platform
+ box(0,0,-.2,8.6,5.1,.2,'#58636b','#303b43');
+ // tiled metal floor grid
+ for(let x=-4;x<=4;x+=.5)line([x,-2.5,.015],[x,2.5,.015],'#ffffff13',1);
+ for(let y=-2.5;y<=2.5;y+=.5)line([-4,y,.015],[4,y,.015],'#ffffff13',1);
+ // edge rails
+ for(let y of [-2.48,2.48])line([-4.2,y,.1],[4.2,y,.1],'#aab5bb',4);
+ // back wall hints
+ box(0,-2.8,-.1,8.7,.18,2.7,'#394956','#202d38');
+ for(let x=-3.7;x<=3.7;x+=.6)line([x,-2.88,.15],[x,-2.88,2.3],'#64727c',1);
+}
+function drawRamp(){
+ // inclined ramp from left to center
+ poly([[-3.8,-.9,.05],[-1.3,-.9,.05],[-1.3,.0,.05],[-3.8,.0,.05]],'#252f38');
+ poly([[-3.8,-.9,.05],[-1.3,-.9,.05],[-1.3,-.9,.78],[-3.8,-.9,.05]],'#9a713f');
+ line([-3.8,-.9,.08],[-1.3,-.9,.08],'#d4a15b',4);
+ line([-3.8,-.9,.08],[-3.8,-.9,.8],'#d4a15b',3);
+ for(let x=-3.5;x<-1.5;x+=.35)line([x,-.88,.08],[x,-.88,.08+(x+3.8)*.29],'#e7c18b',1);
+}
+function drawBall(){
+ const b=world.ball,p=project(b.x,b.y,b.z),r=Math.max(9,Math.min(18,W/25));
+ const sh=project(b.x,b.y,.02);ctx.beginPath();ctx.ellipse(sh.x,sh.y,r*1.1,r*.48,0,0,Math.PI*2);ctx.fillStyle='#0007';ctx.fill();
+ const g=ctx.createRadialGradient(p.x-r*.35,p.y-r*.4,2,p.x,p.y,r);g.addColorStop(0,'#fff');g.addColorStop(.18,'#d9e4e9');g.addColorStop(.62,'#71818d');g.addColorStop(1,'#26333d');
+ ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=g;ctx.fill();ctx.strokeStyle='#e6f4fa88';ctx.lineWidth=1.5;ctx.stroke();
+ ctx.beginPath();ctx.arc(p.x-r*.25,p.y-r*.25,r*.25,0,Math.PI*2);ctx.fillStyle='#fff9';ctx.fill();
+}
+function drawMachine(){
+ drawFloor();drawRamp();
+ // gear platform and gear
+ box(.55,.65,.02,1.35,1.2,.22,'#697984','#35434e');
+ const gp=project(.55,.65,.34),gr=Math.min(W,H)*.07;
+ ctx.save();ctx.translate(gp.x,gp.y);ctx.rotate(t*.7*(world.gear?1:0)+.25);
+ ctx.beginPath();for(let i=0;i<32;i++){let a=i*Math.PI/16,r=i%2?gr*.82:gr;let x=Math.cos(a)*r,y=Math.sin(a)*r*.58;i?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.closePath();ctx.fillStyle='#c18a42';ctx.fill();ctx.strokeStyle='#f2c77c';ctx.lineWidth=3;ctx.stroke();
+ ctx.beginPath();ctx.arc(0,0,gr*.32,0,Math.PI*2);ctx.fillStyle='#3d4b55';ctx.fill();ctx.stroke();ctx.restore();
+ // lever
+ const lx=1.8,ly=.15,lev=world.lever;
+ line([lx,ly,.2],[lx-.15,ly,.42+lev*.65],'#d6a85e',8);
+ ellipse(lx,ly,.18,7,5,'#596a75');
+ ellipse(lx-.15,ly,.42+lev*.65,8,8,'#e1b45e');
+ // dominoes
+ for(let i=0;i<5;i++){let fall=clamp((world.domino-i*.16)*1.5,0,1);let x=-.55+i*.28,y=-.35;
+ const p=project(x,y,.05);const q=project(x+.10*fall,y,.36*(1-fall)+.05);
+ ctx.beginPath();ctx.moveTo(p.x-5,p.y);ctx.lineTo(p.x+5,p.y);ctx.lineTo(q.x+5,q.y);ctx.lineTo(q.x-5,q.y);ctx.closePath();ctx.fillStyle=i%2?'#d85c43':'#e5b35e';ctx.fill();ctx.strokeStyle='#ffffff55';ctx.stroke();
+ }
+ // target and button
+ box(3.0,.1,.02,.95,.9,.42,'#303d48','#202a33');
+ const bp=project(3,.1,.47);ctx.beginPath();ctx.ellipse(bp.x,bp.y,17,10,0,0,Math.PI*2);ctx.fillStyle=world.button?'#50d58b':'#d94c43';ctx.fill();ctx.strokeStyle='#ffd2c9';ctx.lineWidth=2;ctx.stroke();
+ text3('ЦЕЛЬ',3,.1,.75,'#ffe0a0',11);
+ // connecting pipe and bolts
+ for(let x=-3.8;x<=3.8;x+=.45)ellipse(x,2.25,.04,2.2,2.2,'#aab4ba','#202a31');
+ // status lamps
+ for(let i=0;i<3;i++)ellipse(-3.55+i*.35,-2.1,.08,4,4,(i===0&&world.domino>0)||(i===1&&world.gear)||(i===2&&world.button)?'#68e6a1':'#4a5964');
+ drawBall();
+ // пользовательские детали конструктора
+ for(const part of placedParts){const p=project(part.x,part.y,.08);ctx.save();ctx.translate(p.x,p.y);
+ if(part.type==='block'){ctx.fillStyle='#4b9eb1';ctx.fillRect(-18,-12,36,24);ctx.strokeStyle='#b9f4ff';ctx.strokeRect(-18,-12,36,24)}
+ if(part.type==='ramp'){ctx.fillStyle='#c58a43';ctx.beginPath();ctx.moveTo(-22,12);ctx.lineTo(22,12);ctx.lineTo(22,-12);ctx.closePath();ctx.fill();ctx.strokeStyle='#ffe0a2';ctx.stroke()}
+ if(part.type==='gear'){ctx.fillStyle='#d5a04d';ctx.beginPath();ctx.arc(0,0,15,0,Math.PI*2);ctx.fill();ctx.fillStyle='#263744';ctx.beginPath();ctx.arc(0,0,5,0,Math.PI*2);ctx.fill()}
+ if(part.type==='domino'){ctx.fillStyle='#df654d';ctx.fillRect(-5,-19,10,38);ctx.strokeStyle='#ffd2c9';ctx.strokeRect(-5,-19,10,38)}
+ ctx.restore();}
+}
+function update(dt){
+ if(!running)return;t+=dt;
+ const b=world.ball;
+ if(t<1.6){b.x=-3.1+t*1.25;b.z=.42+Math.max(0,Math.sin(t*2))*0.03}
+ else if(t<2.8){b.x=-1.1+(t-1.6)*1.1;b.z=.36-(t-1.6)*.13}
+ else {b.x=Math.min(.0+(t-2.8)*.38,.2);b.z=.22}
+ if(t>3.1)world.domino=clamp((t-3.1)*1.25,0,1);
+ if(t>4.0)world.lever=clamp((t-4)*1.2,0,1);
+ if(t>4.7)world.gear=1;
+ if(t>5.5){world.button=1;running=false;won=true;stateEl.textContent='Уровень пройден!';hint.textContent='Отлично! Цепная реакция сработала';say('Уровень пройден!');}
+}
+document.getElementById('edit').onclick=()=>{editMode=!editMode;document.getElementById('edit').textContent=editMode?'✓ ГОТОВО':'🧰 КОНСТРУКТОР';hint.textContent=editMode?'Выбери деталь и коснись площадки, чтобы поставить её':'Нажми «Пуск» для проверки механизма';if(editMode)running=false;};
+document.querySelectorAll('.part').forEach(b=>b.onclick=()=>{selectedPart=b.dataset.part;document.querySelectorAll('.part').forEach(x=>x.style.outline='');b.style.outline='2px solid #68d8e8';editMode=true;document.getElementById('edit').textContent='✓ ГОТОВО';hint.textContent='Выбрана деталь. Коснись площадки для размещения';});
+document.getElementById('clearParts').onclick=()=>{placedParts=[];say('Дополнительные детали удалены');};
+canvas.addEventListener('pointerdown',e=>{if(!editMode)return;const x=(e.clientX-W/2)/(Math.min(W/9.6,H/7.8)*.88);const y=(e.clientY-H*.53)/(Math.min(W/9.6,H/7.8)*.24);const wx=Math.max(-3.8,Math.min(3.8,x));const wy=Math.max(-2.2,Math.min(2.2,y));placedParts.push({type:selectedPart,x:wx,y:wy});say('Деталь добавлена');});
+function frame(now){let dt=Math.min((now-last)/1000||0,.04);last=now;update(dt);ctx.clearRect(0,0,W,H);drawMachine();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
